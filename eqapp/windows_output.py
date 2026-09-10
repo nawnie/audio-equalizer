@@ -10,7 +10,10 @@ to move or a video player will keep the dry mix.
 
 from __future__ import annotations
 
+import atexit
+import json
 from dataclasses import dataclass
+from pathlib import Path
 
 import ctypes
 
@@ -19,6 +22,19 @@ from ctypes import POINTER, c_int
 from ctypes.wintypes import BOOL, DWORD, LPCWSTR, LPWSTR, WORD
 
 from .routing import normalize_endpoint_name
+
+# Where the "we currently hold the Windows default" record lives.
+#
+# This file is the difference between a recoverable app and one that silently
+# breaks the machine's audio. Taking over the default output is a change to a
+# system setting that outlives our process: if the app is force-killed, crashes,
+# or the machine loses power mid-session, restore() never runs and Windows is
+# left playing everything into a silent virtual device. The user then has no
+# sound, no error, and no reason to connect it to an equalizer they closed.
+#
+# Writing the previous devices down *before* switching means the next launch can
+# always put things back, whatever happened to the last one.
+TAKEOVER_STATE_FILE = Path(__file__).resolve().parent.parent / "presets" / "takeover_state.json"
 
 # MMDevice / PolicyConfig COM identities. These are undocumented-but-stable
 # Windows interfaces; they are what every userspace default-device switcher uses.
@@ -235,12 +251,76 @@ def set_default_render(device_id: str) -> None:
         policy.SetDefaultEndpoint(device_id, role)
 
 
+# ---------------------------------------------------------------------------
+# Crash recovery
+# ---------------------------------------------------------------------------
+
+def _write_takeover_state(saved: list[tuple[int, str]]) -> None:
+    """Record which devices to put back, before we change anything."""
+    try:
+        TAKEOVER_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        temp = TAKEOVER_STATE_FILE.with_suffix(".tmp")
+        temp.write_text(json.dumps({"saved": [[r, d] for r, d in saved]}, indent=2),
+                        encoding="utf-8")
+        temp.replace(TAKEOVER_STATE_FILE)
+    except OSError:
+        # Losing the record is not worth refusing to run, but it does mean a
+        # crash from here on would need the user to fix the default by hand.
+        pass
+
+
+def _clear_takeover_state() -> None:
+    try:
+        TAKEOVER_STATE_FILE.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def recover_stale_takeover() -> str | None:
+    """Undo a takeover that a previous run never cleaned up.
+
+    Called once at startup. If the state file exists, the last session died
+    holding the Windows default, so the machine has been playing audio into a
+    silent device ever since. Put it back and say what happened, because the
+    user deserves to know why their sound vanished."""
+    if not TAKEOVER_STATE_FILE.exists():
+        return None
+
+    try:
+        payload = json.loads(TAKEOVER_STATE_FILE.read_text(encoding="utf-8"))
+        saved = [(int(role), str(device_id)) for role, device_id in payload.get("saved", [])]
+    except (json.JSONDecodeError, OSError, TypeError, ValueError):
+        _clear_takeover_state()
+        return None
+
+    _clear_takeover_state()
+    if not saved:
+        return None
+
+    names = {e.device_id: e.friendly_name for e in list_render_endpoints()}
+    try:
+        policy = CoCreateInstance(CLSID_PolicyConfigClient, interface=IPolicyConfig,
+                                  clsctx=CLSCTX_ALL)
+        for role, device_id in saved:
+            policy.SetDefaultEndpoint(device_id, role)
+    except OSError as exc:
+        return f"Could not restore the previous Windows output device: {exc}"
+
+    restored = names.get(saved[-1][1], "the previous device")
+    return (f"The last session closed without releasing the Windows output. "
+            f"Default playback has been put back to '{restored}'.")
+
+
 class DefaultSwitcher:
     """Take over the Windows default output for the life of an EQ session."""
 
     def __init__(self):
         self._saved: list[tuple[int, str]] | None = None
         self.active_name: str | None = None
+        # Second line of defence. atexit covers a normal interpreter shutdown
+        # and an unhandled exception; the state file above covers the cases
+        # atexit cannot, such as a force-kill or a power loss.
+        atexit.register(self.restore)
 
     @property
     def holding(self) -> bool:
@@ -252,32 +332,51 @@ class DefaultSwitcher:
         if target is None:
             return (f"Windows has no playback device named '{render_name}', so "
                     "the default output cannot be moved there.")
+
         saved: list[tuple[int, str]] = []
         for role in E_ROLES:
             current = get_default_render_id(role)
             if current:
                 saved.append((role, current))
+
+        # Already the default: nothing to take over, and nothing to restore.
+        # Recording a takeover here would be wrong -- on the next launch we
+        # would "restore" the machine to a state it was already in.
+        if all(device_id == target.device_id for _, device_id in saved):
+            self._saved = None
+            self.active_name = target.friendly_name
+            return None
+
+        # Write the undo record BEFORE switching. If the process dies between
+        # these two statements the worst case is a redundant restore; the other
+        # order risks a takeover with no way back.
+        _write_takeover_state(saved)
         try:
             set_default_render(target.device_id)
         except OSError as exc:
+            _clear_takeover_state()
             return f"Windows refused to change the default output: {exc}"
+
         self._saved = saved
         self.active_name = target.friendly_name
         return None
 
     def restore(self) -> None:
-        """Put the three roles back. Safe to call when nothing was taken over."""
+        """Put the three roles back. Safe to call when nothing was taken over,
+        and safe to call twice, which atexit makes likely."""
         saved = self._saved
         self._saved = None
         self.active_name = None
         if not saved:
+            _clear_takeover_state()
             return
-        # Restore in reverse role order so the last write is the original
-        # multimedia default, which is what most apps follow.
         try:
             policy = CoCreateInstance(CLSID_PolicyConfigClient, interface=IPolicyConfig,
                                       clsctx=CLSCTX_ALL)
             for role, device_id in saved:
                 policy.SetDefaultEndpoint(device_id, role)
         except OSError:
-            pass
+            # Leave the state file in place: if we could not put the device back
+            # now, the next launch must still try.
+            return
+        _clear_takeover_state()

@@ -13,12 +13,57 @@ from pathlib import Path
 # shortcut launches with its own.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 
 from eqapp.ui.icon import app_icon
 from eqapp.ui.main_window import MainWindow
+
+# Name of the local socket used to detect an instance that is already running.
+SINGLE_INSTANCE_KEY = "AudioEqualizer.Shawn.SingleInstance"
+
+
+def _hand_off_to_running_instance() -> bool:
+    """Return True if another copy is already running and has been raised.
+
+    Two copies of this app must never run at once. Both would try to take over
+    the Windows default output, and whichever quit last would restore a default
+    the other had already replaced -- leaving the machine pointing at a silent
+    device with no app running to explain it. Rather than refuse to start, poke
+    the existing window to the front, which is what the user wanted anyway."""
+    probe = QLocalSocket()
+    probe.connectToServer(SINGLE_INSTANCE_KEY)
+    if probe.waitForConnected(300):
+        probe.write(b"raise")
+        probe.waitForBytesWritten(300)
+        probe.disconnectFromServer()
+        return True
+
+    # Nothing answered. A server socket can also be left behind by a process
+    # that was killed rather than closed, so clear any stale one before we
+    # claim the name.
+    QLocalServer.removeServer(SINGLE_INSTANCE_KEY)
+    return False
+
+
+def _listen_for_other_instances(window) -> QLocalServer:
+    """Accept the 'raise' poke from a second copy and bring this window up."""
+    server = QLocalServer()
+    server.listen(SINGLE_INSTANCE_KEY)
+
+    def on_connection():
+        connection = server.nextPendingConnection()
+        if connection is None:
+            return
+        connection.readyRead.connect(connection.deleteLater)
+        window.showNormal()
+        window.raise_()
+        window.activateWindow()
+
+    server.newConnection.connect(on_connection)
+    return server
 
 
 def main() -> int:
@@ -45,7 +90,13 @@ def main() -> int:
     app.setFont(QFont("Arial", 9))
     app.setWindowIcon(app_icon())
 
+    # Done after QApplication exists because QLocalSocket needs an event loop,
+    # but before the window is built so a duplicate launch costs nothing.
+    if _hand_off_to_running_instance():
+        return 0
+
     window = MainWindow()
+    _server = _listen_for_other_instances(window)   # kept alive by this scope
     window.show()
     return app.exec()
 

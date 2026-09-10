@@ -484,8 +484,15 @@ class AudioEngine:
         # sits at the wrong depth and the drift correction fights itself.
         scale = self.output_rate / self.sample_rate
         output_block = max(1, int(round(self.block_frames * scale)))
-        self._target_fill = output_block * 2
-        self._ring = RingBuffer(output_block * 8, CHANNELS)
+
+        # A deeper cushion than the same-rate path. The resampler only converts
+        # whole ratio-units, so it holds back up to `down - 1` input samples and
+        # then emits a burst: its output arrives unevenly even though the average
+        # rate is exact. Two blocks of cushion is marginal against that jitter
+        # and the buffer runs dry every few seconds. Three costs about 11ms more
+        # delay and removes the dropouts.
+        self._target_fill = output_block * 3
+        self._ring = RingBuffer(output_block * 10, CHANNELS)
         return stream
 
     def _explain_open_failure(self, exc: Exception, target: AudioDevice) -> str:
@@ -597,10 +604,26 @@ class AudioEngine:
             #                     recover and leave the delay audible meanwhile.
             filled = self._ring.filled
             excess = filled - self._target_fill
+            slack = self.block_frames // 2
+
             if excess > frame_count * 2:
                 self._ring.discard(excess)
-            elif excess > self.block_frames // 2:
+            elif excess > slack:
                 self._ring.discard(1)
+            elif excess < -slack and filled > frame_count:
+                # Running dry. The mirror of dropping a sample: take one fewer
+                # frame from the buffer and repeat the last one to fill the gap,
+                # which hands the writer one extra sample-time to catch up.
+                #
+                # This side matters more than it looks. The resampler converts
+                # at the nominal ratio (48000/44100), but neither card runs at
+                # exactly its nominal rate, so the conversion can under-produce
+                # by a few samples a second. Without this the buffer drains
+                # steadily until it underruns, which is an audible gap -- far
+                # worse than one repeated sample nobody can hear.
+                block = self._ring.read(frame_count - 1)
+                block = np.concatenate([block, block[-1:]], axis=0)
+                return (block.tobytes(), pyaudio.paContinue)
 
             block = self._ring.read(frame_count)
             return (block.tobytes(), pyaudio.paContinue)

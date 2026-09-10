@@ -95,6 +95,21 @@ To go back to normal, press **Stop**.
 If you would rather not switch the Windows default around, uncheck takeover and
 set the Windows output yourself — or capture a real input such as a line-in.
 
+### If your sound ever disappears
+
+Taking over the default output is a change that outlives the process. If the app
+is force-killed, crashes, or the machine loses power mid-session, `Stop` never
+runs, and Windows is left playing everything into the silent capture device. You
+then get no sound from anything, with no error and no obvious cause.
+
+The app writes down what to restore **before** it changes anything, so the next
+launch detects the stale takeover, puts your real speakers back, and says so.
+**If you have no sound and the app is closed, just launch it** — that is the fix.
+
+Only one copy runs at a time; launching a second raises the first window instead.
+Two copies both taking over the default would leave the machine pointing at a
+device neither of them knows to restore.
+
 ---
 
 ## Using it

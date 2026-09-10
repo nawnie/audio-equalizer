@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QGroupBox, QHBoxLayout,
 from .. import dsp, presets
 from ..engine import AudioEngine, list_devices
 from ..routing import plan_route, prefer_virtual_capture
-from ..windows_output import DefaultSwitcher
+from ..windows_output import DefaultSwitcher, recover_stale_takeover
 from . import theme
 from .curve_view import EqualizerView
 
@@ -104,8 +104,19 @@ class MainWindow(QWidget):
         self._loading = False        # suppresses signal handlers during setup
 
         self._build_ui()
+
+        # Undo a takeover a previous run died holding. If the app was killed
+        # while routing, Windows has been playing everything into a silent
+        # virtual device ever since, and the user has had no sound and no clue
+        # why. This has to happen before devices are listed, so the dropdowns
+        # and the "current default" hint describe the repaired state.
+        stale = recover_stale_takeover()
+
         self._refresh_devices()
         self._restore_settings()
+
+        if stale:
+            QMessageBox.information(self, "Windows output restored", stale)
 
         # One timer drives the spectrum, the meters and the status line. 33ms is
         # about 30 frames a second: smooth enough to read a moving spectrum,
