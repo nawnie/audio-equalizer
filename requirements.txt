@@ -1,0 +1,20 @@
+# Runtime dependencies for the Audio Equalizer.
+#
+# PyAudioWPatch is a PyAudio fork carrying the WASAPI loopback patch. It is the
+# reason this app can hear system audio at all -- the standard PortAudio build
+# that sounddevice ships does not expose loopback capture on Windows.
+PyAudioWPatch==0.2.12.8
+
+# numpy holds the audio blocks; scipy provides the biquad filtering (sosfilt)
+# and the polyphase resampler used when two devices disagree on sample rate.
+numpy==2.5.3
+scipy==1.18.1
+
+# GUI. Essentials rather than full PySide6: the extras (WebEngine, Charts,
+# 3D) add hundreds of megabytes and nothing here uses them.
+PySide6-Essentials==6.11.2
+
+# Used to list playback endpoints and move the Windows default output while
+# the equalizer is running. Already present in the project venv; pin it so a
+# rebuild keeps the takeover path.
+comtypes==1.4.16

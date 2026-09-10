@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" role="img" aria-labelledby="title desc">
+  <title id="title">Audio Equalizer response curve</title><desc id="desc">Dark equalizer interface with amber response curve and ten band handles.</desc>
+  <defs><linearGradient id="bg" x2="0" y2="1"><stop stop-color="#171a1f"/><stop offset="1" stop-color="#0e1013"/></linearGradient><linearGradient id="fill" x2="0" y2="1"><stop stop-color="#f0a13c" stop-opacity=".35"/><stop offset="1" stop-color="#f0a13c" stop-opacity=".02"/></linearGradient></defs>
+  <rect width="1200" height="560" rx="18" fill="url(#bg)"/><rect x="52" y="46" width="1096" height="390" rx="8" fill="#171a1f" stroke="#333945"/>
+  <g stroke="#2b303a" stroke-width="1" opacity=".8"><path d="M52 124h1096M52 202h1096M52 280h1096M52 358h1096"/><path d="M160 46v390M270 46v390M380 46v390M490 46v390M600 46v390M710 46v390M820 46v390M930 46v390M1040 46v390"/></g>
+  <path d="M52 300 C120 286 140 252 190 270 S250 330 305 292 S370 260 430 280 S500 205 560 230 S620 260 680 178 S755 220 810 148 S875 200 930 175 S1000 228 1060 250 S1110 280 1148 270 L1148 280 L52 280Z" fill="url(#fill)"/>
+  <path d="M52 300 C120 286 140 252 190 270 S250 330 305 292 S370 260 430 280 S500 205 560 230 S620 260 680 178 S755 220 810 148 S875 200 930 175 S1000 228 1060 250 S1110 280 1148 270" fill="none" stroke="#f0a13c" stroke-width="4" stroke-linecap="round"/>
+  <g fill="#ffc87a" stroke="#0e1013" stroke-width="4"><circle cx="120" cy="286" r="9"/><circle cx="220" cy="296" r="9"/><circle cx="320" cy="285" r="9"/><circle cx="430" cy="280" r="9"/><circle cx="540" cy="222" r="9"/><circle cx="680" cy="178" r="9"/><circle cx="810" cy="148" r="9"/><circle cx="930" cy="175" r="9"/><circle cx="1040" cy="242" r="9"/><circle cx="1120" cy="274" r="9"/></g>
+  <rect x="52" y="468" width="250" height="38" rx="8" fill="#f0a13c"/><rect x="320" y="468" width="190" height="38" rx="8" fill="#1f232a" stroke="#333945"/><rect x="528" y="468" width="250" height="38" rx="8" fill="#1f232a" stroke="#333945"/><rect x="796" y="468" width="352" height="38" rx="8" fill="#1f232a" stroke="#333945"/>
+</svg>
