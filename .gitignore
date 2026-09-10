@@ -5,3 +5,7 @@ __pycache__/
 *.log
 *.wav
 *.tmp
+
+# Build output. The zip is regenerated from source and goes stale the moment
+# any file above it changes; committing it just ships an out-of-date copy.
+release/
