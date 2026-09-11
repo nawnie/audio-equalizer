@@ -37,3 +37,20 @@ class ProcessorGainTests(unittest.TestCase):
         self.assertEqual(dsp.nudge_preamp_db(0.0, 1), 0.5)
         self.assertEqual(dsp.nudge_preamp_db(-8.0, -1), -8.0)
         self.assertEqual(dsp.nudge_preamp_db(6.0, 1), 6.0)
+
+    def test_highpass_at_80_hz_kills_rumble_and_leaves_one_kilohertz(self):
+        from eqapp import dsp
+        sample_rate = 48000
+        time = np.arange(sample_rate) / sample_rate
+        rumble = np.stack([0.5 * np.sin(2 * np.pi * 30 * time)] * 2, axis=1)
+        voice = np.stack([0.5 * np.sin(2 * np.pi * 1000 * time)] * 2, axis=1)
+        processor = dsp.EqualizerProcessor(sample_rate, 2)
+        processor.set_highpass_hz(80.0)
+        rumble_out = processor.process(rumble.astype(np.float32))
+        processor = dsp.EqualizerProcessor(sample_rate, 2)
+        processor.set_highpass_hz(80.0)
+        voice_out = processor.process(voice.astype(np.float32))
+        rumble_db = 20 * np.log10(max(float(np.sqrt(np.mean(rumble_out[2000:] ** 2))), 1e-12))
+        voice_db = 20 * np.log10(max(float(np.sqrt(np.mean(voice_out[2000:] ** 2))), 1e-12))
+        self.assertLess(rumble_db, voice_db - 10.0)
+        self.assertGreater(voice_db, -12.0)

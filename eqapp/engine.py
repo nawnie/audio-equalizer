@@ -354,6 +354,8 @@ class AudioEngine:
         # by the audio thread, read by the GUI -- a plain attribute swap is
         # atomic enough for a display that tolerates the occasional stale frame.
         self.spectrum_frame: np.ndarray | None = None
+        # Pre-EQ copy so content-follow classifies the mix, not its own curve.
+        self.capture_frame: np.ndarray | None = None
 
         self._input_peak = 0.0
         self._output_peak = 0.0
@@ -535,6 +537,7 @@ class AudioEngine:
         self._input_peak = 0.0
         self._output_peak = 0.0
         self.spectrum_frame = None
+        self.capture_frame = None
 
     # -- the two audio callbacks -------------------------------------------
 
@@ -548,6 +551,7 @@ class AudioEngine:
             block = np.frombuffer(in_data, dtype=np.float32).reshape(-1, CHANNELS)
             self._input_peak = float(np.max(np.abs(block))) if block.size else 0.0
 
+            self.capture_frame = block.copy()
             processed = self.processor.process(block)
 
             # Hand the GUI a copy for the spectrum display. The buffer behind

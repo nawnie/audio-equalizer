@@ -43,7 +43,12 @@ def draw_icon(size: int) -> QPixmap:
 
 
 def app_icon() -> QIcon:
-    """The icon for the window and taskbar, at the sizes Windows asks for."""
+    """The same .ico the desktop shortcut uses, so the taskbar and tray match
+    the .lnk. Fall back to drawing if the file is missing."""
+    if ICON_PATH.is_file():
+        icon = QIcon(str(ICON_PATH))
+        if not icon.isNull():
+            return icon
     icon = QIcon()
     for size in (16, 24, 32, 48, 64, 128, 256):
         icon.addPixmap(draw_icon(size))

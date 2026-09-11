@@ -18,6 +18,11 @@ PRESET_FILE = APP_ROOT / "presets" / "user_presets.json"
 SETTINGS_FILE = APP_ROOT / "presets" / "settings.json"
 
 
+# First item in the preset dropdown. Not a stored curve: it watches the mix
+# and eases toward TV Dialogue, Game Detail, Punch, In-room, or Quiet Listening.
+AUTO_PRESET = "Auto"
+
+
 # ---------------------------------------------------------------------------
 # The shipped curves
 # ---------------------------------------------------------------------------
@@ -26,6 +31,25 @@ SETTINGS_FILE = APP_ROOT / "presets" / "settings.json"
 
 BUILTIN_PRESETS: dict[str, list[float]] = {
     "Flat":            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+
+    # ISO 226:2003 loudness-contour difference, 60 phon vs 80 phon, relative to
+    # 1 kHz. At moderate volume the ear loses bass (and a little air at 12.5 kHz;
+    # that last value is used for the 16 kHz slider because ISO 226 stops there).
+    # Computed from the published af / LU / Tf coefficients.
+    "Quiet Listening": [9.5, 7.5, 5.5, 3.0, 1.0, 0, -0.5, -0.5, 0.5, 3.0],
+
+    # Same method at 40 phon vs 80 phon, then scaled so the 31 Hz band stays
+    # inside ±12 dB (raw 40-vs-80 wants +18.5 dB there). For very low volume.
+    "Very Quiet":      [12.0, 9.5, 6.5, 4.0, 1.5, 0, -1.0, -1.5, 0.5, 4.0],
+
+    # Olive, Welti & McMullin 2013 (AES 8994): listeners preferred about +6.6 dB
+    # below 105 Hz and -2.4 dB above 2.5 kHz on an in-room loudspeaker. Mapped
+    # onto octave centres with a 125 Hz transition.
+    "In-room":         [6.5, 6.5, 3.0, 0.5, 0, 0, -0.5, -2.0, -2.5, -2.5],
+
+    # Equalizer APO's documented 15-band GraphicEQ example (bass shelf + air),
+    # interpolated onto these ten ISO octave centres.
+    "Bass and Air":    [5.5, 3.0, 0.5, 0, 0, 0, 0, 0, 2.0, 3.0],
 
     # Lifts the bottom two octaves and leaves the voice range alone, so it adds
     # weight without the muddiness that comes from boosting 250Hz.
@@ -39,30 +63,43 @@ BUILTIN_PRESETS: dict[str, list[float]] = {
     # listening, though it pushes vocals back in the mix.
     "V-Shape":         [5.0, 4.0, 2.0, -1.0, -2.5, -1.5, 0.5, 2.5, 4.0, 5.0],
 
-    # Pulls down the rumble and lifts presence so speech cuts through. Good for
-    # podcasts, audiobooks and meetings on laptop speakers.
-    "Speech Clarity":  [-6.0, -5.0, -3.0, -0.5, 2.0, 4.0, 4.5, 3.0, 0.5, -2.0],
-
-    # Gentle wide lift at both ends, nothing sharp. Suits acoustic and orchestral
-    # material where the recording is already balanced.
-    "Classical":       [2.5, 2.0, 1.0, 0, -0.5, 0, 0.5, 1.5, 2.5, 3.0],
+    # Kick fundamentals sit around 60-80 Hz; PreSonus puts percussive attack in
+    # 2-4 kHz. A dip at 250-500 Hz keeps the two from masking each other.
+    "Punch":           [2.0, 5.0, 3.0, -1.5, -1.0, 0, 3.0, 3.5, 1.0, 0],
 
     # Sub weight plus a crisp top for electronic music, with a small dip at
     # 500Hz to stop the low end masking everything above it.
     "Electronic":      [6.0, 5.0, 1.5, 0, -1.5, 0.5, 2.0, 3.0, 4.5, 5.0],
 
-    # Human hearing loses sensitivity at both extremes as volume drops, so quiet
-    # listening needs both ends lifted to sound tonally correct. This is the
-    # old "loudness" button.
-    "Quiet Listening": [8.0, 6.5, 3.0, 0.5, 0, 0.5, 1.5, 3.0, 5.0, 7.0],
+    # Gentle wide lift at both ends, nothing sharp. Suits acoustic and orchestral
+    # material where the recording is already balanced.
+    "Classical":       [2.5, 2.0, 1.0, 0, -0.5, 0, 0.5, 1.5, 2.5, 3.0],
+
+    # Pulls down the rumble and lifts presence so speech cuts through. Good for
+    # podcasts, audiobooks and meetings on laptop speakers.
+    "Speech Clarity":  [-6.0, -5.0, -3.0, -0.5, 2.0, 4.0, 4.5, 3.0, 0.5, -2.0],
+
+    # IEC 60268-16 STI puts the most intelligibility weight on 2 kHz, then 1 kHz
+    # and 4 kHz; 125 Hz barely counts. Home-theatre dialogue: kill rumble and
+    # explosions, lift those three bands, ease sibilance at 16 kHz.
+    "TV Dialogue":     [-8.0, -6.0, -3.5, -1.0, 1.0, 2.5, 5.0, 4.0, 1.0, -2.0],
+
+    # PreSonus vocal chart: cut popping P's below 90 Hz, add body 200-400 Hz,
+    # clarity around 3 kHz, watch 7-8 kHz for sibilance.
+    "Vocal":           [-3.0, -2.0, -1.0, 0.5, 1.0, 1.5, 3.5, 2.5, 0, -1.0],
+
+    # Lifts the 2-8kHz range where footsteps, reloads and directional cues sit,
+    # and trims the explosions that otherwise mask them.
+    "Game Detail":     [-3.0, -2.0, -0.5, 0, 1.5, 3.0, 4.5, 5.0, 3.0, 0],
 
     # Cuts the low end that travels through walls while keeping speech
     # intelligible, for listening without disturbing anyone.
     "Late Night":      [-8.0, -6.0, -3.0, 0.5, 2.5, 3.0, 2.0, 1.0, -0.5, -2.0],
 
-    # Lifts the 2-8kHz range where footsteps, reloads and directional cues sit,
-    # and trims the explosions that otherwise mask them.
-    "Game Detail":     [-3.0, -2.0, -0.5, 0, 1.5, 3.0, 4.5, 5.0, 3.0, 0],
+    # Small drivers cannot make 31 Hz. Cutting the bottom two octaves stops the
+    # cone from flapping on content it cannot reproduce, and a little presence
+    # keeps the result from sounding dull.
+    "Small Speakers":  [-8.0, -5.0, -1.5, 0, 0.5, 1.0, 1.5, 1.5, 1.0, 0],
 }
 
 

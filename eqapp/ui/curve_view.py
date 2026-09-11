@@ -157,10 +157,25 @@ class EqualizerView(QWidget):
 
         self._dragging = -1
         self._hovered = -1
+        self._ui_scale = 1.0
+        self._font_pt = 8
 
         self._curve_freqs = np.array([])
         self._curve_db = np.array([])
         self._rebuild_curve()
+
+    def set_ui_scale(self, scale: float) -> None:
+        """Grow axis labels, plot margins and handles with the window."""
+        self._ui_scale = float(scale)
+        s = self._ui_scale
+        type(self).MARGIN_LEFT = max(36, int(round(46 * s)))
+        type(self).MARGIN_RIGHT = max(10, int(round(14 * s)))
+        type(self).MARGIN_TOP = max(10, int(round(14 * s)))
+        type(self).MARGIN_BOTTOM = max(22, int(round(28 * s)))
+        type(self).HANDLE_RADIUS = max(5, int(round(7 * s)))
+        type(self).GRAB_RADIUS = max(16, int(round(22 * s)))
+        self._font_pt = max(7, int(round(8 * s)))
+        self.update()
 
     # -- state fed in from the main window ---------------------------------
 
@@ -328,7 +343,7 @@ class EqualizerView(QWidget):
         painter.drawRect(rect)
 
     def _draw_grid(self, painter: QPainter, rect: QRectF) -> None:
-        font = QFont("Arial", 8)
+        font = QFont("Arial", self._font_pt)
         painter.setFont(font)
 
         # Horizontal decibel lines. 0dB is emphasised because it is the

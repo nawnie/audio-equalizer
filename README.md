@@ -120,11 +120,18 @@ device neither of them knows to restore.
 | **Double-click a dot** | Return that band to 0 dB. |
 | **Scroll over a dot** | Nudge in 0.5 dB steps. |
 | **EQ On / EQ Off** | Bypass, to A/B the curve against the original. |
-| **Preset** | Ten built-in curves. **Save…** stores your own. |
+| **Fit** | Sets preamp to the headroom the current curve needs. |
+| **Rumble / Balance / Soft clip** | Advanced: high-pass before the graphic EQ, equal-power pan, tanh peaks instead of hard clamp. |
+| **Minimize** | Goes to the system tray (same `assets/audioeq.ico` as the desktop shortcut). Click the tray icon to restore. The window **X** still quits. |
+| **Preset** | **Auto** watches the mix and eases toward TV Dialogue, Game Detail, Punch, In-room, or Quiet Listening. Then seventeen built-in curves. **Save…** stores your own. |
 | **Preamp** | Overall level, −8 to +6 dB. **−** / **+** nudge 0.5 dB for TV remotes. |
 | **Auto** | Sets the preamp the current curve needs, clamped to that range. |
 | **Width** | Band Q. Narrow is surgical, wide blends bands together. |
 | **Flatten** | Everything back to 0 dB. |
+
+Last-used curve, devices, window size, Auto, and Advanced controls are saved
+locally in `presets/settings.json` (not committed). Type and chrome scale with
+the window.
 
 The orange line is the **actual combined response**, not the ten slider
 positions. That distinction matters: neighbouring bands overlap, so two adjacent

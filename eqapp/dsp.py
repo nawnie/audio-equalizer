@@ -232,7 +232,20 @@ def nudge_preamp_db(preamp_db: float, steps: int) -> float:
 # What to do when the signal is still too loud
 # ---------------------------------------------------------------------------
 
-def protect_output(block: np.ndarray) -> np.ndarray:
+def design_highpass(cutoff_hz: float, sample_rate: int) -> np.ndarray | None:
+    """Two-pole Butterworth high-pass, or None when rumble filter is off.
+
+    Mixing consoles put this before the graphic EQ so 31 Hz energy from
+    footsteps and HVAC never reaches the speakers. Below ~12 Hz it is a no-op
+    because the cutoff would sit under the first FFT bin we care about."""
+    cutoff = float(cutoff_hz)
+    nyquist = sample_rate * 0.45
+    if cutoff < 12.0 or cutoff >= nyquist:
+        return None
+    return signal.butter(2, cutoff, btype="highpass", fs=sample_rate, output="sos")
+
+
+def protect_output(block: np.ndarray, soft: bool = False) -> np.ndarray:
     """Decide how the app behaves when EQ'd audio exceeds full scale.
 
     The preamp makes room for the *expected* peak, but it cannot guarantee the
@@ -277,7 +290,12 @@ def protect_output(block: np.ndarray) -> np.ndarray:
     Returns:
         The block to send to the speaker, same shape and dtype.
     """
-    return np.clip(block, -1.0, 1.0)
+    if soft:
+        # tanh rounds the peaks instead of shearing them. Divide by tanh(1) so
+        # a full-scale sample still lands at full scale and quieter samples
+        # stay nearly linear.
+        return (np.tanh(block) / np.tanh(1.0)).astype(np.float32)
+    return np.clip(block, -1.0, 1.0).astype(np.float32)
 
 
 # ---------------------------------------------------------------------------
@@ -301,9 +319,14 @@ class EqualizerProcessor:
         self._gains_db = np.zeros(NUM_BANDS)
         self._preamp_linear = 1.0
         self._enabled = True
+        self._hpf_hz = 0.0
+        self._soft_clip = False
+        self._balance = 0.0          # -1 full left, +1 full right
 
         self._sos = design_filter_chain(self._gains_db, sample_rate, self.q)
         self._state = self._fresh_state()
+        self._hpf_sos = None
+        self._hpf_state = None
 
         # Peak level of the most recent block, read by the GUI's clip light.
         self.last_peak = 0.0
@@ -331,6 +354,22 @@ class EqualizerProcessor:
     def set_enabled(self, enabled: bool) -> None:
         self._enabled = bool(enabled)
 
+    def set_highpass_hz(self, cutoff_hz: float) -> None:
+        """Rumble filter. 0 Hz means off."""
+        self._hpf_hz = float(cutoff_hz)
+        self._hpf_sos = design_highpass(self._hpf_hz, self.sample_rate)
+        if self._hpf_sos is None:
+            self._hpf_state = None
+        else:
+            self._hpf_state = np.zeros((self._hpf_sos.shape[0], self.channels, 2))
+
+    def set_soft_clip(self, enabled: bool) -> None:
+        self._soft_clip = bool(enabled)
+
+    def set_balance(self, balance: float) -> None:
+        """-1 is left only, 0 is centre, +1 is right only."""
+        self._balance = float(np.clip(balance, -1.0, 1.0))
+
     def set_format(self, sample_rate: int, channels: int) -> None:
         """Called when the audio device changes underneath us. Coefficients are
         frequency-dependent, so they must be recalculated for the new rate, and
@@ -339,6 +378,7 @@ class EqualizerProcessor:
         self.channels = int(channels)
         self._sos = design_filter_chain(self._gains_db, self.sample_rate, self.q)
         self._state = self._fresh_state()
+        self.set_highpass_hz(self._hpf_hz)
 
     @property
     def gains_db(self) -> np.ndarray:
@@ -366,12 +406,23 @@ class EqualizerProcessor:
         # signal down beforehand to leave room for that boost.
         work = block.astype(np.float64) * self._preamp_linear
 
+        if self._hpf_sos is not None and self._hpf_state is not None:
+            work, self._hpf_state = signal.sosfilt(
+                self._hpf_sos, work, axis=0, zi=self._hpf_state)
+
         # sosfilt runs along axis 0 (time) and treats each column as its own
         # independent signal, so both stereo channels filter in a single call.
         work, self._state = signal.sosfilt(self._sos, work, axis=0, zi=self._state)
+
+        if self._balance != 0.0 and work.shape[1] >= 2:
+            # Equal-power pan: centre is unchanged, full left/right mute the
+            # opposite channel without a hole in the middle.
+            angle = (self._balance + 1.0) * 0.25 * np.pi
+            work[:, 0] *= np.cos(angle) * np.sqrt(2.0)
+            work[:, 1] *= np.sin(angle) * np.sqrt(2.0)
 
         # Measure before protecting, so the clip light reports how far over the
         # signal actually went rather than the post-clamp value, which by
         # definition never exceeds 1.0 and would never light up.
         self.last_peak = float(np.max(np.abs(work)))
-        return protect_output(work.astype(np.float32))
+        return protect_output(work.astype(np.float32), soft=self._soft_clip)

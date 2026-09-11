@@ -12,18 +12,21 @@ from __future__ import annotations
 import atexit
 
 import numpy as np
-from PySide6.QtCore import Qt, QTimer, QRectF
-from PySide6.QtGui import QBrush, QColor, QPainter, QPen
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QGroupBox, QHBoxLayout,
-                               QInputDialog, QLabel, QMessageBox, QPushButton,
-                               QSlider, QVBoxLayout, QWidget)
+from PySide6.QtCore import QEvent, Qt, QTimer, QRectF
+from PySide6.QtGui import QAction, QBrush, QColor, QPainter, QPen
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGroupBox,
+                               QHBoxLayout, QInputDialog, QLabel, QMenu,
+                               QMessageBox, QPushButton, QSlider,
+                               QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from .. import dsp, presets
+from ..content_auto import ContentAuto
 from ..engine import AudioEngine, list_devices
 from ..routing import plan_route, prefer_virtual_capture
 from ..windows_output import DefaultSwitcher, recover_stale_takeover
 from . import theme
 from .curve_view import EqualizerView
+from .icon import app_icon
 
 
 class LevelMeter(QWidget):
@@ -83,6 +86,7 @@ class MainWindow(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Audio Equalizer")
+        self.setWindowIcon(app_icon())
         # The previous 940px floor was larger than a 1366px laptop at 125% or
         # 150% Windows scaling. Let Qt scale fonts and controls while keeping a
         # compact minimum that still leaves the curve legible.
@@ -91,9 +95,12 @@ class MainWindow(QWidget):
         if screen:
             self.resize(min(1180, int(screen.width() * 0.82)),
                         min(820, int(screen.height() * 0.82)))
-        self.setStyleSheet(theme.STYLESHEET)
+        self.setStyleSheet(theme.stylesheet(1.0))
 
         self.engine = AudioEngine()
+        self._content_auto = ContentAuto()
+        self._follow_last_label = ""
+        self._settings_dirty = False
         # Holds the user's real default speakers for the life of a session so
         # Stop / closing the window / a crash all put Windows back.
         self._switcher = DefaultSwitcher()
@@ -125,6 +132,15 @@ class MainWindow(QWidget):
         self._timer.timeout.connect(self._tick)
         self._timer.start(33)
 
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.timeout.connect(self._write_settings)
+
+        # Tray lives for the whole process. Minimize hides the window (and the
+        # taskbar button) instead of parking a pythonw.exe entry on the bar.
+        self._setup_tray()
+        self._apply_ui_scale()
+
     # -- construction -------------------------------------------------------
 
     def _build_ui(self) -> None:
@@ -139,6 +155,7 @@ class MainWindow(QWidget):
         root.addWidget(self.view, stretch=1)
 
         root.addWidget(self._build_controls())
+        root.addWidget(self._build_advanced())
         root.addWidget(self._build_routing())
         root.addLayout(self._build_status())
 
@@ -229,8 +246,8 @@ class MainWindow(QWidget):
         self.preamp_label.setFixedWidth(58)
         layout.addWidget(self.preamp_label)
 
-        self.auto_preamp = QPushButton("Auto")
-        self.auto_preamp.setToolTip("Set just enough preamp to stop the current curve clipping")
+        self.auto_preamp = QPushButton("Fit")
+        self.auto_preamp.setToolTip("Set preamp to the headroom this curve needs")
         self.auto_preamp.clicked.connect(self._apply_auto_preamp)
         layout.addWidget(self.auto_preamp)
 
@@ -251,7 +268,51 @@ class MainWindow(QWidget):
         self.spectrum_check = QCheckBox("Spectrum")
         self.spectrum_check.setChecked(True)
         self.spectrum_check.toggled.connect(self.view.set_show_spectrum)
+        self.spectrum_check.toggled.connect(lambda: self._mark_settings_dirty())
         layout.addWidget(self.spectrum_check)
+        return box
+
+    def _build_advanced(self) -> QGroupBox:
+        """Hardware-EQ extras: rumble high-pass, stereo balance, soft clip."""
+        box = QGroupBox("Advanced")
+        layout = QHBoxLayout(box)
+        layout.setSpacing(10)
+
+        layout.addWidget(QLabel("Rumble"))
+        self.hpf_slider = QSlider(Qt.Horizontal)
+        self.hpf_slider.setRange(0, 80)          # 0 = off, else cutoff in Hz
+        self.hpf_slider.setValue(0)
+        self.hpf_slider.setFixedWidth(110)
+        self.hpf_slider.setToolTip("High-pass before the graphic EQ. Off at 0 Hz.")
+        self.hpf_slider.valueChanged.connect(self._on_hpf_changed)
+        layout.addWidget(self.hpf_slider)
+        self.hpf_label = QLabel("Off")
+        self.hpf_label.setObjectName("readout")
+        self.hpf_label.setFixedWidth(48)
+        layout.addWidget(self.hpf_label)
+
+        layout.addSpacing(12)
+        layout.addWidget(QLabel("Balance"))
+        self.balance_slider = QSlider(Qt.Horizontal)
+        self.balance_slider.setRange(-100, 100)
+        self.balance_slider.setValue(0)
+        self.balance_slider.setFixedWidth(110)
+        self.balance_slider.setToolTip("Equal-power pan. 0 is centre.")
+        self.balance_slider.valueChanged.connect(self._on_balance_changed)
+        layout.addWidget(self.balance_slider)
+        self.balance_label = QLabel("C")
+        self.balance_label.setObjectName("readout")
+        self.balance_label.setFixedWidth(36)
+        layout.addWidget(self.balance_label)
+
+        layout.addSpacing(12)
+        self.soft_clip_check = QCheckBox("Soft clip")
+        self.soft_clip_check.setToolTip(
+            "Round peaks with tanh instead of shearing them. Quieter samples "
+            "stay nearly linear.")
+        self.soft_clip_check.toggled.connect(self._on_soft_clip_toggled)
+        layout.addWidget(self.soft_clip_check)
+        layout.addStretch()
         return box
 
     def _build_routing(self) -> QGroupBox:
@@ -287,6 +348,7 @@ class MainWindow(QWidget):
             "Loopback is only a copy. Without this, Windows keeps playing the "
             "dry mix to your speakers and the curve will not change what you hear.")
         self.takeover_check.toggled.connect(self._update_routing_hint)
+        self.takeover_check.toggled.connect(lambda: self._mark_settings_dirty())
         layout.addWidget(self.takeover_check)
 
         # Routing is the one genuinely confusing part of this app, so the hint
@@ -487,14 +549,26 @@ class MainWindow(QWidget):
 
     # -- curve editing ------------------------------------------------------
 
+    def _is_auto(self) -> bool:
+        return self.preset_combo.currentText() == presets.AUTO_PRESET
+
     def _on_gains_changed(self, gains) -> None:
         """Called continuously while a band is dragged. The processor swaps its
         coefficients in place and keeps its filter state, so the sound morphs
         smoothly instead of clicking on every mouse move."""
+        if self._is_auto() and not self._loading:
+            self._leave_auto_for_manual()
         self.engine.processor.set_gains(gains)
+        self._mark_settings_dirty()
 
     def _on_preset_selected(self, name: str) -> None:
         if self._loading or not name:
+            return
+        if name == presets.AUTO_PRESET:
+            self._content_auto.reset()
+            self._content_auto.gains = np.asarray(self.view.gains(), dtype=np.float64)
+            self._follow_last_label = ""
+            self._mark_settings_dirty()
             return
         curve = presets.all_presets().get(name)
         if curve is None:
@@ -502,10 +576,21 @@ class MainWindow(QWidget):
         self.view.set_gains(curve)
         self.engine.processor.set_gains(curve)
         self._apply_auto_preamp()
+        self._mark_settings_dirty()
+
+    def _leave_auto_for_manual(self) -> None:
+        """Dragging while Auto is on takes over; keep the last followed name."""
+        name = self._content_auto.preset_name
+        self._loading = True
+        index = self.preset_combo.findText(name)
+        if index >= 0:
+            self.preset_combo.setCurrentIndex(index)
+        self._loading = False
 
     def _reload_presets(self, select: str = "") -> None:
         self._loading = True
         self.preset_combo.clear()
+        self.preset_combo.addItem(presets.AUTO_PRESET)
         self.preset_combo.addItems(list(presets.all_presets().keys()))
         if select:
             index = self.preset_combo.findText(select)
@@ -518,7 +603,7 @@ class MainWindow(QWidget):
         name = name.strip()
         if not ok or not name:
             return
-        if name in presets.BUILTIN_PRESETS:
+        if name in presets.BUILTIN_PRESETS or name == presets.AUTO_PRESET:
             QMessageBox.information(self, "Name in use",
                                     f"'{name}' is a built-in preset. Pick another name.")
             return
@@ -527,7 +612,7 @@ class MainWindow(QWidget):
 
     def _delete_preset(self) -> None:
         name = self.preset_combo.currentText()
-        if name in presets.BUILTIN_PRESETS:
+        if name in presets.BUILTIN_PRESETS or name == presets.AUTO_PRESET:
             QMessageBox.information(self, "Built-in preset",
                                     f"'{name}' ships with the app and cannot be deleted.")
             return
@@ -537,6 +622,11 @@ class MainWindow(QWidget):
         self._reload_presets(select="Flat")
 
     def _flatten(self) -> None:
+        self._loading = True
+        index = self.preset_combo.findText("Flat")
+        if index >= 0:
+            self.preset_combo.setCurrentIndex(index)
+        self._loading = False
         flat = np.zeros(dsp.NUM_BANDS)
         self.view.set_gains(flat)
         self.engine.processor.set_gains(flat)
@@ -546,6 +636,7 @@ class MainWindow(QWidget):
         db = value / 10.0
         self.preamp_label.setText(f"{db:+.1f} dB")
         self.engine.processor.set_preamp_db(db)
+        self._mark_settings_dirty()
 
     def _set_preamp_db(self, db: float) -> None:
         self.preamp_slider.setValue(int(round(dsp.clamp_preamp_db(db) * 10)))
@@ -566,6 +657,26 @@ class MainWindow(QWidget):
         q = value / 100.0
         self.view.set_q(q)
         self.engine.processor.set_q(q)
+        self._mark_settings_dirty()
+
+    def _on_hpf_changed(self, value: int) -> None:
+        self.hpf_label.setText("Off" if value < 12 else f"{value} Hz")
+        self.engine.processor.set_highpass_hz(value)
+        self._mark_settings_dirty()
+
+    def _on_balance_changed(self, value: int) -> None:
+        if value == 0:
+            self.balance_label.setText("C")
+        elif value < 0:
+            self.balance_label.setText(f"L{abs(value)}")
+        else:
+            self.balance_label.setText(f"R{value}")
+        self.engine.processor.set_balance(value / 100.0)
+        self._mark_settings_dirty()
+
+    def _on_soft_clip_toggled(self, on: bool) -> None:
+        self.engine.processor.set_soft_clip(on)
+        self._mark_settings_dirty()
 
     def _on_bypass_toggled(self, on: bool) -> None:
         self.engine.processor.set_enabled(on)
@@ -590,6 +701,9 @@ class MainWindow(QWidget):
                 state += f" · Windows output is {self._switcher.active_name}"
             if self.engine.last_callback_error:
                 state += f" · {self.engine.last_callback_error}"
+            if self._is_auto():
+                self._apply_content_follow()
+                state += f" · Auto → {self._content_auto.preset_name}"
             self.status_label.setText(state)
             self.rate_label.setText(f"{self.engine.sample_rate} Hz")
         else:
@@ -597,6 +711,18 @@ class MainWindow(QWidget):
             self.rate_label.setText("")
 
         self.view.update()
+
+    def _apply_content_follow(self) -> None:
+        """Classify the pre-EQ mix and ease the ten bands toward that preset."""
+        frame = self.engine.capture_frame
+        if frame is None:
+            return
+        label, gains = self._content_auto.observe(frame, self.engine.sample_rate)
+        self.view.set_gains(gains)
+        self.engine.processor.set_gains(gains)
+        if label != self._follow_last_label:
+            self._follow_last_label = label
+            self._apply_auto_preamp()
 
     def _estimate_latency_ms(self) -> float:
         """Round-trip delay: one capture block, whatever is queued in the ring,
@@ -632,6 +758,13 @@ class MainWindow(QWidget):
                 if index >= 0:
                     combo.setCurrentIndex(index)
         self.takeover_check.setChecked(bool(saved.get("takeover_windows_output", True)))
+        preset_name = saved.get("preset")
+        if not preset_name:
+            preset_name = presets.AUTO_PRESET if saved.get("follow_content") else "Flat"
+        if preset_name:
+            index = self.preset_combo.findText(str(preset_name))
+            if index >= 0:
+                self.preset_combo.setCurrentIndex(index)
         self._loading = False
 
         # Last run saved the soundbar on both sides. That pair cannot modulate
@@ -652,10 +785,23 @@ class MainWindow(QWidget):
         self._set_preamp_db(float(saved.get("preamp_db", 0.0)))
         self.q_slider.setValue(int(saved.get("q", dsp.DEFAULT_Q) * 100))
         self.spectrum_check.setChecked(bool(saved.get("show_spectrum", True)))
+        self.hpf_slider.setValue(int(saved.get("highpass_hz", 0)))
+        self.balance_slider.setValue(int(round(float(saved.get("balance", 0.0)) * 100)))
+        self.soft_clip_check.setChecked(bool(saved.get("soft_clip", False)))
+        geom = saved.get("geometry")
+        if isinstance(geom, list) and len(geom) == 4:
+            x, y, w, h = (int(v) for v in geom)
+            if w >= 600 and h >= 400:
+                self.setGeometry(x, y, w, h)
+        if self._is_auto():
+            self._content_auto.reset()
+            self._content_auto.gains = np.asarray(self.view.gains(), dtype=np.float64)
         self._update_routing_hint()
+        self._apply_ui_scale()
 
-    def closeEvent(self, event):
-        presets.save_settings({
+    def _collect_settings(self) -> dict:
+        geom = self.geometry()
+        return {
             "gains": [round(float(g), 2) for g in self.view.gains()],
             "preamp_db": self.preamp_slider.value() / 10.0,
             "q": self.q_slider.value() / 100.0,
@@ -663,7 +809,88 @@ class MainWindow(QWidget):
             "target": self.target_combo.currentText(),
             "show_spectrum": self.spectrum_check.isChecked(),
             "takeover_windows_output": self.takeover_check.isChecked(),
-        })
+            "preset": self.preset_combo.currentText(),
+            "highpass_hz": self.hpf_slider.value(),
+            "balance": self.balance_slider.value() / 100.0,
+            "soft_clip": self.soft_clip_check.isChecked(),
+            "geometry": [geom.x(), geom.y(), geom.width(), geom.height()],
+        }
+
+    def _mark_settings_dirty(self) -> None:
+        self._settings_dirty = True
+        if hasattr(self, "_save_timer"):
+            self._save_timer.start(800)
+
+    def _write_settings(self) -> None:
+        if not self._settings_dirty:
+            return
+        presets.save_settings(self._collect_settings())
+        self._settings_dirty = False
+
+    def _apply_ui_scale(self) -> None:
+        scale = theme.ui_scale(self.width(), self.height())
+        self.setStyleSheet(theme.stylesheet(scale))
+        self.view.set_ui_scale(scale)
+        nudge = max(28, int(round(36 * scale)))
+        self.preamp_down.setFixedSize(nudge, max(26, int(round(32 * scale))))
+        self.preamp_up.setFixedSize(nudge, max(26, int(round(32 * scale))))
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._apply_ui_scale()
+        self._mark_settings_dirty()
+
+    def _setup_tray(self) -> None:
+        """One tray icon, same .ico as the desktop shortcut."""
+        self._tray = QSystemTrayIcon(app_icon(), self)
+        self._tray.setToolTip("Audio Equalizer")
+        menu = QMenu()
+        show_action = QAction("Show", self)
+        show_action.triggered.connect(self.restore_from_tray)
+        quit_action = QAction("Quit", self)
+        quit_action.triggered.connect(self.close)
+        menu.addAction(show_action)
+        menu.addSeparator()
+        menu.addAction(quit_action)
+        self._tray.setContextMenu(menu)
+        self._tray.activated.connect(self._on_tray_activated)
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self._tray.show()
+
+    def _on_tray_activated(self, reason) -> None:
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self.restore_from_tray()
+
+    def changeEvent(self, event) -> None:
+        """The minimize button hides to the tray instead of the taskbar.
+
+        showMinimized() would leave a pythonw.exe button on the bar. hide()
+        drops that button; the tray is how you get the window back. If Windows
+        has no tray, the ordinary minimize path still runs."""
+        if (event.type() == QEvent.WindowStateChange
+                and self.isMinimized()
+                and QSystemTrayIcon.isSystemTrayAvailable()):
+            QTimer.singleShot(0, self._hide_to_tray)
+        super().changeEvent(event)
+
+    def _hide_to_tray(self) -> None:
+        self.hide()
+        self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+
+    def restore_from_tray(self) -> None:
+        """Used by the tray icon and by a second launch of the .lnk."""
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def closeEvent(self, event):
+        self._settings_dirty = True
+        self._write_settings()
         self.engine.stop()
         self._switcher.restore()
+        if getattr(self, "_tray", None) is not None:
+            self._tray.hide()
         super().closeEvent(event)
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()

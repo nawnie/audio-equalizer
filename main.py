@@ -6,6 +6,7 @@ Run with the project's virtual environment:
     .venv\\Scripts\\python.exe  main.py       (console visible, for debugging)
 """
 
+import ctypes
 import sys
 from pathlib import Path
 
@@ -58,9 +59,7 @@ def _listen_for_other_instances(window) -> QLocalServer:
         if connection is None:
             return
         connection.readyRead.connect(connection.deleteLater)
-        window.showNormal()
-        window.raise_()
-        window.activateWindow()
+        window.restore_from_tray()
 
     server.newConnection.connect(on_connection)
     return server
@@ -73,9 +72,18 @@ def main() -> int:
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
+    # Without this, Windows groups the running app under pythonw.exe and uses
+    # the Python icon on the taskbar instead of the .lnk's audioeq.ico.
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "Shawn.AudioEqualizer")
+    except (AttributeError, OSError):
+        pass
     app = QApplication(sys.argv)
     app.setApplicationName("Audio Equalizer")
     app.setApplicationDisplayName("Audio Equalizer")
+    # Minimize hides the window; without this, Qt would quit the EQ with it.
+    app.setQuitOnLastWindowClosed(False)
 
     # Fusion rather than the native Windows style. The native style ignores
     # large parts of a stylesheet and draws its own control chrome over the top,

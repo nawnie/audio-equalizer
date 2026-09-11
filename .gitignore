@@ -1,5 +1,11 @@
 .venv/
 __pycache__/
+
+# Machine-local last-used devices, window size, and curve. Do not publish.
+presets/settings.json
+presets/takeover_state.json
+presets/user_presets.json
+
 *.py[cod]
 .pytest_cache/
 *.log

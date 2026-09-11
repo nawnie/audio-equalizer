@@ -1,0 +1,13 @@
+{
+  "gains": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  "preamp_db": 0.0,
+  "q": 1.414,
+  "source": "",
+  "target": "",
+  "show_spectrum": true,
+  "takeover_windows_output": true,
+  "preset": "Flat",
+  "highpass_hz": 0,
+  "balance": 0.0,
+  "soft_clip": false
+}
