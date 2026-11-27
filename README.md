@@ -16,7 +16,7 @@ Audio Equalizer is a native PySide6 app with a live spectrum analyser, editable 
 
 ## Install
 
-Download the latest Windows bundle from [Releases](https://github.com/nawnie/audio-equalizer/releases/latest), unzip it, and double-click **Install Audio Equalizer.bat**. The installer creates a local Python environment, installs the locked dependencies, and launches the app. No system driver or administrator account is required.
+Install Python 3.13 for Windows with the Python launcher (`py`) available first. Download the latest Windows bundle from [Releases](https://github.com/nawnie/audio-equalizer/releases/latest), unzip it, and double-click **Install Audio Equalizer.bat**. The installer creates a local Python environment, installs the locked dependencies, and launches the app. No system driver or administrator account is required.
 
 For a developer checkout:
 
@@ -67,33 +67,23 @@ the loopback of the same speakers you are playing out of, the equalized audio
 gets captured again, goes round the loop, and builds into a howl within a couple
 of seconds.
 
-**Take over Windows output while running** (on by default) is the part that
-actually makes the curve change what you hear. Loopback is only a copy: if
-Windows is still mixing to your headphones, you hear the dry mix no matter
-what the sliders do. On Start the app points Windows at the Listen-to device
-(Steam Streaming Speakers on this machine); on Stop it puts the previous
-output back. If a playing app ignores the new default, pause and resume it.
+**Take over Windows output while running** switches the Windows default output
+while the app is active. Loopback captures a copy of the selected output, so the
+capture device must differ from the speakers or headphones used for playback.
 
-### Setting it up on this machine
+### Set up routing
 
-You already have a spare virtual output device — `Steam Streaming Speakers` —
-which is ideal, because nothing is physically attached to it.
+1. Select an available spare or virtual output under **Listen to**. A virtual
+   cable or Steam Streaming Speakers can be used if it is installed; device
+   availability and behavior depend on your machine.
+2. Select your actual speakers or headphones under **Play out of**. Choose a
+   different device from the capture output to avoid feedback.
+3. Leave **Take over Windows output while running** checked and press **Start**.
+   Press **Stop** to restore the previous output. If a playing app does not
+   follow the new default, pause and resume it.
 
-1. In Audio Equalizer, set:
-   - **Listen to** → `Speakers (Steam Streaming Speakers)  (system audio)`
-   - **Play out of** → `Headphones (onn. 20'' Soundbar)` (or whatever you are
-     actually wearing)
-   - Leave **Take over Windows output while running** checked
-2. Press **Start**. Windows is moved to Steam Streaming Speakers; sound comes
-   back through the equalizer on your headphones.
-
-If both dropdowns were the same device from an older session, Start now retargets
-capture to Steam Streaming Speakers instead of refusing.
-
-To go back to normal, press **Stop**.
-
-If you would rather not switch the Windows default around, uncheck takeover and
-set the Windows output yourself — or capture a real input such as a line-in.
+You can disable takeover and select the Windows output yourself, or capture a
+physical input such as line-in.
 
 ### If your sound ever disappears
 
@@ -103,8 +93,8 @@ runs, and Windows is left playing everything into the silent capture device. You
 then get no sound from anything, with no error and no obvious cause.
 
 The app writes down what to restore **before** it changes anything, so the next
-launch detects the stale takeover, puts your real speakers back, and says so.
-**If you have no sound and the app is closed, just launch it** — that is the fix.
+launch attempts to restore the previous output and reports the result. If sound
+does not return, choose your speakers or headphones in Windows sound settings.
 
 Only one copy runs at a time; launching a second raises the first window instead.
 Two copies both taking over the default would leave the machine pointing at a
@@ -153,16 +143,9 @@ The **Output** meter turns red when the signal clips.
 
 ## Note on Equalizer APO
 
-`C:\Program Files\EqualizerAPO\` on this machine contains a `config` folder and
-some device `.reg` backups, but **no program**: no DLLs, no uninstall entry.
-Equalizer APO was installed at some point and removed, leaving its configuration
-behind.
-
-That matters because writing to `config.txt` there does nothing at all. This app
-therefore does its own filtering rather than delegating to APO. If you ever
-reinstall Equalizer APO, it will do system-wide EQ at the driver level with no
-device juggling and no added latency, which is a better answer than loopback
-routing — this app is what works *without* it.
+The app performs its own filtering through loopback and does not require
+Equalizer APO. Equalizer APO is a separate driver-based equalizer with different
+installation and routing requirements.
 
 ---
 
@@ -198,7 +181,7 @@ Points worth knowing if you change it:
 
 ## Verified
 
-Measured on this machine, not assumed:
+Measurements reported from the development machine; results depend on the devices, drivers, and test setup:
 
 - Filter response matches the design to **0.00 dB** at band centres, offline and
   through real WASAPI loopback capture.
